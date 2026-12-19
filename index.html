@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SQL Practice (150 Cases)</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">SQL Practice</div>
+    <div class="controls">
+      <select id="filter-domain" title="Filter by Fintech Domain">
+        <option value="all">All Domains (150)</option>
+        <option value="lending">Lending (Cash & Home Loans)</option>
+        <option value="upi_payments">UPI & Bill Payments</option>
+        <option value="mutual_funds">Mutual Funds (AMC)</option>
+        <option value="insurance">Health Insurance</option>
+        <option value="growth_funnel">Growth, Funnel & Retention</option>
+        <option value="support_ops">Support & Collections Ops</option>
+      </select>
+      <select id="filter-difficulty" title="Filter by Difficulty">
+        <option value="all">All Levels</option>
+        <option value="Basic">Basic</option>
+        <option value="Intermediate">Intermediate</option>
+        <option value="Advanced">Advanced</option>
+      </select>
+      <select id="question-select" title="Select Question"></select>
+      <button id="btn-prev" type="button" title="Previous Question">&larr; Prev</button>
+      <button id="btn-next" type="button" title="Next Question">Next &rarr;</button>
+      <span id="progress-badge" class="progress-badge">Solved: 0 / 150</span>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <section class="left-pane">
+      <div class="tabs">
+        <button class="tab-btn active" data-tab="problem">Problem</button>
+        <button class="tab-btn" data-tab="schema">Dataset &amp; Schema</button>
+        <button class="tab-btn" data-tab="solution">Solution &amp; Learn</button>
+      </div>
+
+      <div id="tab-problem" class="tab-content active">
+        <div class="q-meta">
+          <span id="q-number" class="badge">Q#1</span>
+          <span id="q-difficulty" class="badge">Basic</span>
+          <span id="q-domain" class="badge badge-muted">Lending</span>
+          <span id="q-concept" class="badge badge-muted">SELECT</span>
+          <span id="q-solved-tag" class="badge badge-solved hidden">Solved</span>
+        </div>
+        <h1 id="q-title" class="q-title">Loading...</h1>
+        <div id="q-prompt" class="q-prompt"></div>
+
+        <details id="q-hint-box" class="hint-box">
+          <summary>Show Hint</summary>
+          <p id="q-hint"></p>
+        </details>
+
+        <div class="expected-section">
+          <div class="section-header">
+            <span>Expected Output Preview</span>
+            <button id="btn-refresh-expected" type="button" class="btn-small">Refresh</button>
+          </div>
+          <div id="expected-table-wrap" class="table-wrap"></div>
+        </div>
+      </div>
+
+      <div id="tab-schema" class="tab-content">
+        <div class="schema-header">
+          <strong id="ds-name"></strong>
+          <p id="ds-desc" class="muted"></p>
+        </div>
+        <div id="schema-tables"></div>
+        <div id="preview-wrap" class="preview-wrap hidden">
+          <div class="section-header">
+            <span id="preview-title">Table Preview</span>
+            <button id="btn-close-preview" type="button" class="btn-small">Close</button>
+          </div>
+          <div id="preview-table-wrap" class="table-wrap"></div>
+        </div>
+      </div>
+
+      <div id="tab-solution" class="tab-content">
+        <div id="solutions-list"></div>
+        <div class="learn-section">
+          <h3>How, Why &amp; Concept</h3>
+          <div id="solution-explanation" class="explanation"></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="right-pane">
+      <div class="editor-bar">
+        <div class="editor-actions">
+          <button id="btn-run" type="button" class="btn-primary">Run Query (Ctrl+Enter)</button>
+          <button id="btn-check" type="button" class="btn-check">Check Answer</button>
+          <button id="btn-clear" type="button">Clear</button>
+        </div>
+        <div id="status-msg" class="status-msg"></div>
+      </div>
+
+      <textarea id="sql-editor" spellcheck="false" placeholder="Write your SQL query here... (e.g., SELECT * FROM customers LIMIT 5;)"></textarea>
+      <div id="autocomplete-popup" class="ac-popup hidden" role="listbox"></div>
+
+      <div class="results-pane">
+        <div class="results-bar">
+          <span>Query Output</span>
+          <span id="results-meta" class="muted"></span>
+        </div>
+        <div id="results-wrap" class="table-wrap">
+          <p class="muted placeholder-msg">Run a query to see results here.</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="vendor/sql-wasm.js"></script>
+  <script src="data/datasets.js"></script>
+  <script src="data/questions_1.js"></script>
+  <script src="data/questions_2.js"></script>
+  <script src="data/questions_3.js"></script>
+  <script src="data/alt_solutions.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
