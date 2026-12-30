@@ -29,6 +29,7 @@
       <button id="btn-prev" type="button" title="Previous Question">&larr; Prev</button>
       <button id="btn-next" type="button" title="Next Question">Next &rarr;</button>
       <span id="progress-badge" class="progress-badge">Solved: 0 / 150</span>
+      <button id="btn-theme" type="button" class="btn-theme" title="Toggle Dark Mode" aria-label="Toggle Dark Mode">🌙 Dark</button>
     </div>
   </header>
 
@@ -45,7 +46,7 @@
           <span id="q-number" class="badge">Q#1</span>
           <span id="q-difficulty" class="badge">Basic</span>
           <span id="q-domain" class="badge badge-muted">Lending</span>
-          <span id="q-concept" class="badge badge-muted">SELECT</span>
+          <span id="q-concept" class="badge badge-muted hidden">SELECT</span>
           <span id="q-solved-tag" class="badge badge-solved hidden">Solved</span>
         </div>
         <h1 id="q-title" class="q-title">Loading...</h1>
@@ -83,7 +84,10 @@
       <div id="tab-solution" class="tab-content">
         <div id="solutions-list"></div>
         <div class="learn-section">
-          <h3>How, Why &amp; Concept</h3>
+          <div class="section-header">
+            <h3>How, Why &amp; Concept</h3>
+            <span id="solution-concept" class="badge badge-muted"></span>
+          </div>
           <div id="solution-explanation" class="explanation"></div>
         </div>
       </div>
@@ -92,15 +96,92 @@
     <section class="right-pane">
       <div class="editor-bar">
         <div class="editor-actions">
-          <button id="btn-run" type="button" class="btn-primary">Run Query (Ctrl+Enter)</button>
-          <button id="btn-check" type="button" class="btn-check">Check Answer</button>
+          <button id="btn-run" type="button" class="btn-primary" title="Run query or selected SQL (Ctrl+Enter)">Run Query (Ctrl+Enter)</button>
+          <button id="btn-check" type="button" class="btn-check" title="Check answer (Ctrl+Shift+Enter)">Check Answer</button>
+          <button id="btn-format" type="button" title="Format SQL (Shift+Alt+F)">Format</button>
           <button id="btn-clear" type="button">Clear</button>
         </div>
         <div id="status-msg" class="status-msg"></div>
       </div>
 
-      <textarea id="sql-editor" spellcheck="false" placeholder="Write your SQL query here... (e.g., SELECT * FROM customers LIMIT 5;)"></textarea>
+      <div id="editor-container" class="editor-container">
+        <div id="find-bar" class="editor-overlay-bar hidden" role="dialog" aria-label="Find and Replace">
+          <div class="overlay-row">
+            <input id="find-input" type="text" placeholder="Find (Enter / Shift+Enter)" autocomplete="off" />
+            <span id="find-count" class="find-count">0/0</span>
+            <button id="btn-find-prev" type="button" class="btn-icon" title="Previous Match (Shift+Enter)">&uarr;</button>
+            <button id="btn-find-next" type="button" class="btn-icon" title="Next Match (Enter)">&darr;</button>
+            <button id="btn-find-case" type="button" class="btn-icon btn-toggle" title="Match Case">Aa</button>
+            <button id="btn-find-close" type="button" class="btn-icon" title="Close (Esc)">&times;</button>
+          </div>
+          <div id="replace-row" class="overlay-row hidden">
+            <input id="replace-input" type="text" placeholder="Replace" autocomplete="off" />
+            <button id="btn-replace-one" type="button" class="btn-small">Replace</button>
+            <button id="btn-replace-all" type="button" class="btn-small">All</button>
+          </div>
+        </div>
+
+        <div id="goto-bar" class="editor-overlay-bar hidden" role="dialog" aria-label="Go to Line">
+          <div class="overlay-row">
+            <input id="goto-input" type="number" min="1" placeholder="Go to line number..." autocomplete="off" />
+            <button id="btn-goto-go" type="button" class="btn-small">Go</button>
+            <button id="btn-goto-close" type="button" class="btn-icon" title="Close (Esc)">&times;</button>
+          </div>
+        </div>
+
+        <div class="editor-main">
+          <div id="editor-gutter" class="editor-gutter" aria-hidden="true"></div>
+          <div class="editor-surface">
+            <div id="editor-active-line" class="editor-active-line" aria-hidden="true"></div>
+            <textarea id="sql-editor" spellcheck="false" wrap="off" placeholder="Write your SQL query here... (e.g., SELECT * FROM customers LIMIT 5;)"></textarea>
+          </div>
+        </div>
+
+        <div class="editor-statusbar">
+          <div class="statusbar-left">
+            <span id="editor-cursor">Ln 1, Col 1</span>
+            <span id="editor-selection" class="muted"></span>
+            <span id="editor-hint" class="muted">Spaces: 2</span>
+          </div>
+          <div class="statusbar-right">
+            <button id="btn-shortcuts" type="button" class="btn-status">Shortcuts (?)</button>
+          </div>
+        </div>
+      </div>
+
       <div id="autocomplete-popup" class="ac-popup hidden" role="listbox"></div>
+
+      <div id="shortcuts-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Editor Keyboard Shortcuts">
+        <div class="modal-card">
+          <div class="modal-header">
+            <span>Editor Keyboard Shortcuts</span>
+            <button id="btn-shortcuts-close" type="button" class="btn-icon" title="Close (Esc)">&times;</button>
+          </div>
+          <div class="modal-body">
+            <table class="shortcuts-table">
+              <tbody>
+                <tr><td><kbd>Ctrl</kbd> + <kbd>Enter</kbd></td><td>Run query (or selected SQL)</td></tr>
+                <tr><td><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Enter</kbd></td><td>Check answer</td></tr>
+                <tr><td><kbd>Ctrl</kbd> + <kbd>Space</kbd></td><td>Trigger autocomplete</td></tr>
+                <tr><td><kbd>Ctrl</kbd> + <kbd>/</kbd></td><td>Toggle line comment (<code>--</code>)</td></tr>
+                <tr><td><kbd>Tab</kbd> / <kbd>Shift</kbd> + <kbd>Tab</kbd></td><td>Indent / dedent selection</td></tr>
+                <tr><td><kbd>Ctrl</kbd> + <kbd>]</kbd> / <kbd>[</kbd></td><td>Indent / dedent line(s)</td></tr>
+                <tr><td><kbd>Alt</kbd> + <kbd>&uarr;</kbd> / <kbd>&darr;</kbd></td><td>Move line(s) up / down</td></tr>
+                <tr><td><kbd>Shift</kbd> + <kbd>Alt</kbd> + <kbd>&uarr;</kbd> / <kbd>&darr;</kbd></td><td>Duplicate line(s) up / down</td></tr>
+                <tr><td><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>K</kbd></td><td>Delete line(s)</td></tr>
+                <tr><td><kbd>Ctrl</kbd> + <kbd>L</kbd></td><td>Select current line</td></tr>
+                <tr><td><kbd>Ctrl</kbd> + <kbd>D</kbd></td><td>Select word / next occurrence</td></tr>
+                <tr><td><kbd>Ctrl</kbd> + <kbd>F</kbd> / <kbd>H</kbd></td><td>Find / Replace</td></tr>
+                <tr><td><kbd>Ctrl</kbd> + <kbd>G</kbd></td><td>Go to line</td></tr>
+                <tr><td><kbd>Shift</kbd> + <kbd>Alt</kbd> + <kbd>F</kbd></td><td>Format SQL</td></tr>
+                <tr><td><kbd>Ctrl</kbd> + <kbd>Z</kbd> / <kbd>Y</kbd></td><td>Undo / Redo (also <kbd>Ctrl+Shift+Z</kbd>)</td></tr>
+                <tr><td><kbd>Home</kbd></td><td>Smart home (first non-space / col 1)</td></tr>
+                <tr><td><kbd>(</kbd> <kbd>'</kbd> <kbd>"</kbd></td><td>Auto-close brackets &amp; quotes</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
 
       <div class="results-pane">
         <div class="results-bar">

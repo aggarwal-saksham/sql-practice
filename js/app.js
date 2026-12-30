@@ -3,6 +3,7 @@
 
   const STORAGE_SOLVED = "sql_practice_solved_v1";
   const STORAGE_DRAFTS = "sql_practice_drafts_v1";
+  const STORAGE_THEME = "sql_practice_theme_v1";
 
   let SQL = null;
   const dbCache = {};
@@ -19,11 +20,13 @@
   const elBtnPrev = document.getElementById("btn-prev");
   const elBtnNext = document.getElementById("btn-next");
   const elProgress = document.getElementById("progress-badge");
+  const elBtnTheme = document.getElementById("btn-theme");
 
   const elQNum = document.getElementById("q-number");
   const elQDiff = document.getElementById("q-difficulty");
   const elQDomain = document.getElementById("q-domain");
   const elQConcept = document.getElementById("q-concept");
+  const elSolutionConcept = document.getElementById("solution-concept");
   const elQSolved = document.getElementById("q-solved-tag");
   const elQTitle = document.getElementById("q-title");
   const elQPrompt = document.getElementById("q-prompt");
@@ -42,10 +45,57 @@
   const elSolutionExp = document.getElementById("solution-explanation");
 
   const elEditor = document.getElementById("sql-editor");
+  const elGutter = document.getElementById("editor-gutter");
+  const elActiveLine = document.getElementById("editor-active-line");
+  const elEditorCursor = document.getElementById("editor-cursor");
+  const elEditorSelection = document.getElementById("editor-selection");
   const elAcPopup = document.getElementById("autocomplete-popup");
+
+  const elFindBar = document.getElementById("find-bar");
+  const elFindInput = document.getElementById("find-input");
+  const elFindCount = document.getElementById("find-count");
+  const elFindCase = document.getElementById("btn-find-case");
+  const elReplaceRow = document.getElementById("replace-row");
+  const elReplaceInput = document.getElementById("replace-input");
+
+  const elGotoBar = document.getElementById("goto-bar");
+  const elGotoInput = document.getElementById("goto-input");
+
+  const elShortcutsModal = document.getElementById("shortcuts-modal");
+
   const elStatus = document.getElementById("status-msg");
   const elResultsMeta = document.getElementById("results-meta");
   const elResultsWrap = document.getElementById("results-wrap");
+
+  // ==================== THEME (DARK MODE) ====================
+  function applyTheme(theme) {
+    document.documentElement.setAttribute("data-theme", theme);
+    if (elBtnTheme) {
+      elBtnTheme.textContent = theme === "dark" ? "☀ Light" : "🌙 Dark";
+      elBtnTheme.title = theme === "dark" ? "Switch to Light Mode" : "Switch to Dark Mode";
+    }
+  }
+
+  function initTheme() {
+    const saved = localStorage.getItem(STORAGE_THEME);
+    if (saved === "dark" || saved === "light") {
+      applyTheme(saved);
+    } else if (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches) {
+      applyTheme("dark");
+    } else {
+      applyTheme("light");
+    }
+  }
+
+  initTheme();
+  if (elBtnTheme) {
+    elBtnTheme.addEventListener("click", () => {
+      const current = document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light";
+      const next = current === "dark" ? "light" : "dark";
+      localStorage.setItem(STORAGE_THEME, next);
+      applyTheme(next);
+    });
+  }
 
   function escapeHtml(str) {
     return String(str)
@@ -162,7 +212,12 @@
     elQDiff.textContent = q.difficulty;
     elQDiff.className = `badge badge-${q.difficulty}`;
     elQDomain.textContent = window.DATASETS[q.domain].name;
+    // Keep topic/concept tag hidden on the problem page to avoid spoiling the approach
     elQConcept.textContent = q.concept;
+    elQConcept.classList.add("hidden");
+    if (elSolutionConcept) {
+      elSolutionConcept.textContent = q.concept;
+    }
     elQSolved.classList.toggle("hidden", !solvedSet.has(q.id));
 
     elQTitle.textContent = q.title;
@@ -218,6 +273,8 @@
 
     // Editor draft
     elEditor.value = drafts[q.id] || "";
+    resetHistory(elEditor.value, 0, 0);
+    updateEditorChrome();
     elStatus.textContent = "";
     elStatus.className = "status-msg";
     elResultsMeta.textContent = "";
@@ -226,7 +283,11 @@
 
   function runUserQuery(checkMode) {
     if (!currentQuestion || !SQL) return;
-    const sqlText = elEditor.value.trim();
+    const hasSelection = !checkMode && elEditor.selectionStart !== elEditor.selectionEnd;
+    const rawSql = hasSelection
+      ? elEditor.value.substring(elEditor.selectionStart, elEditor.selectionEnd)
+      : elEditor.value;
+    const sqlText = rawSql.trim();
     if (!sqlText) {
       elStatus.textContent = "Please write a SQL query first.";
       elStatus.className = "status-msg status-err";
@@ -247,11 +308,11 @@
     }
     const elapsed = (performance.now() - t0).toFixed(1);
     const rowCount = userRes.length > 0 ? userRes[0].values.length : 0;
-    elResultsMeta.textContent = `${rowCount} row${rowCount === 1 ? "" : "s"} in ${elapsed} ms`;
+    elResultsMeta.textContent = `${rowCount} row${rowCount === 1 ? "" : "s"} in ${elapsed} ms${hasSelection ? " (selection)" : ""}`;
     elResultsWrap.innerHTML = renderTable(userRes);
 
     if (!checkMode) {
-      elStatus.textContent = "Executed.";
+      elStatus.textContent = hasSelection ? "Executed selection." : "Executed.";
       elStatus.className = "status-msg status-info";
       return;
     }
@@ -367,8 +428,9 @@
     const sol = allSolutions[Number(btn.dataset.solIdx)];
     if (!sol) return;
     elEditor.value = sol.sql;
-    drafts[currentQuestion.id] = elEditor.value;
-    localStorage.setItem(STORAGE_DRAFTS, JSON.stringify(drafts));
+    pushHistory(elEditor.value, 0, 0);
+    updateEditorChrome();
+    saveDraft();
   });
 
   document.getElementById("btn-refresh-expected").addEventListener("click", () => {
@@ -377,34 +439,614 @@
 
   document.getElementById("btn-run").addEventListener("click", () => runUserQuery(false));
   document.getElementById("btn-check").addEventListener("click", () => runUserQuery(true));
+  document.getElementById("btn-format").addEventListener("click", formatSqlInEditor);
   document.getElementById("btn-clear").addEventListener("click", () => {
+    if (!elEditor.value) return;
+    pushHistory("", 0, 0);
     elEditor.value = "";
+    elEditor.selectionStart = elEditor.selectionEnd = 0;
+    updateEditorChrome();
     if (currentQuestion) {
       delete drafts[currentQuestion.id];
       localStorage.setItem(STORAGE_DRAFTS, JSON.stringify(drafts));
     }
   });
 
-  elEditor.addEventListener("input", () => {
-    if (currentQuestion) {
-      drafts[currentQuestion.id] = elEditor.value;
-      localStorage.setItem(STORAGE_DRAFTS, JSON.stringify(drafts));
+  // ==================== ADVANCED EDITOR ENGINE ====================
+  const LINE_HEIGHT = 20.25;
+  const EDITOR_PAD_TOP = 10;
+  const INDENT = "  ";
+  const PAIRS = { "(": ")", "'": "'", '"': '"' };
+
+  const historyStack = { entries: [], index: -1, max: 200 };
+  let inputHistoryTimer = null;
+
+  function saveDraft() {
+    if (!currentQuestion) return;
+    drafts[currentQuestion.id] = elEditor.value;
+    localStorage.setItem(STORAGE_DRAFTS, JSON.stringify(drafts));
+  }
+
+  function resetHistory(value, start, end) {
+    clearTimeout(inputHistoryTimer);
+    historyStack.entries = [{ value, start, end }];
+    historyStack.index = 0;
+  }
+
+  function pushHistory(value, start, end) {
+    clearTimeout(inputHistoryTimer);
+    const cur = historyStack.entries[historyStack.index];
+    if (cur && cur.value === value) {
+      cur.start = start;
+      cur.end = end;
+      return;
     }
+    historyStack.entries = historyStack.entries.slice(0, historyStack.index + 1);
+    historyStack.entries.push({ value, start, end });
+    if (historyStack.entries.length > historyStack.max) {
+      historyStack.entries.shift();
+    } else {
+      historyStack.index++;
+    }
+  }
+
+  function scheduleHistorySnapshot() {
+    clearTimeout(inputHistoryTimer);
+    inputHistoryTimer = setTimeout(() => {
+      pushHistory(elEditor.value, elEditor.selectionStart, elEditor.selectionEnd);
+    }, 250);
+  }
+
+  function undoEditor() {
+    clearTimeout(inputHistoryTimer);
+    // Flush any uncommitted typing state first
+    const cur = historyStack.entries[historyStack.index];
+    if (cur && cur.value !== elEditor.value) {
+      pushHistory(elEditor.value, elEditor.selectionStart, elEditor.selectionEnd);
+    }
+    if (historyStack.index <= 0) return;
+    historyStack.index--;
+    const snap = historyStack.entries[historyStack.index];
+    elEditor.value = snap.value;
+    elEditor.selectionStart = snap.start;
+    elEditor.selectionEnd = snap.end;
+    updateEditorChrome();
+    saveDraft();
+  }
+
+  function redoEditor() {
+    clearTimeout(inputHistoryTimer);
+    if (historyStack.index >= historyStack.entries.length - 1) return;
+    historyStack.index++;
+    const snap = historyStack.entries[historyStack.index];
+    elEditor.value = snap.value;
+    elEditor.selectionStart = snap.start;
+    elEditor.selectionEnd = snap.end;
+    updateEditorChrome();
+    saveDraft();
+  }
+
+  function applyEditorChange(newVal, newStart, newEnd) {
+    // Save pre-change state if user had typed since last snapshot
+    const cur = historyStack.entries[historyStack.index];
+    if (cur && cur.value !== elEditor.value) {
+      pushHistory(elEditor.value, elEditor.selectionStart, elEditor.selectionEnd);
+    }
+    elEditor.value = newVal;
+    elEditor.selectionStart = newStart;
+    elEditor.selectionEnd = newEnd;
+    pushHistory(newVal, newStart, newEnd);
+    updateEditorChrome();
+    saveDraft();
+  }
+
+  function getLineRange(text, start, end) {
+    const lineStart = text.lastIndexOf("\n", Math.max(0, start - 1)) + 1;
+    let effectiveEnd = end;
+    if (end > start && text[end - 1] === "\n") {
+      effectiveEnd = end - 1;
+    }
+    let lineEnd = text.indexOf("\n", effectiveEnd);
+    if (lineEnd === -1) lineEnd = text.length;
+    return { lineStart, lineEnd };
+  }
+
+  function updateEditorChrome() {
+    const text = elEditor.value;
+    const pos = elEditor.selectionStart;
+    const end = elEditor.selectionEnd;
+    const lines = text.split("\n");
+    const lineCount = lines.length;
+
+    const beforeCaret = text.substring(0, pos);
+    const activeLineIdx = beforeCaret.split("\n").length - 1;
+    const lastNl = beforeCaret.lastIndexOf("\n");
+    const col = pos - lastNl;
+
+    // Gutter
+    let gutterHtml = "";
+    for (let i = 0; i < lineCount; i++) {
+      gutterHtml += `<div class="gutter-line${i === activeLineIdx ? " active" : ""}">${i + 1}</div>`;
+    }
+    elGutter.innerHTML = gutterHtml;
+    elGutter.scrollTop = elEditor.scrollTop;
+
+    // Active line highlight
+    const topPx = EDITOR_PAD_TOP + activeLineIdx * LINE_HEIGHT - elEditor.scrollTop;
+    elActiveLine.style.top = `${topPx}px`;
+
+    // Status bar
+    elEditorCursor.textContent = `Ln ${activeLineIdx + 1}, Col ${col}`;
+    if (end > pos) {
+      const selText = text.substring(pos, end);
+      const selLines = selText.split("\n").length;
+      elEditorSelection.textContent =
+        selLines > 1 ? `(${selText.length} chars, ${selLines} lines)` : `(${selText.length} selected)`;
+    } else {
+      elEditorSelection.textContent = "";
+    }
+  }
+
+  function toggleLineComment() {
+    const text = elEditor.value;
+    const start = elEditor.selectionStart;
+    const end = elEditor.selectionEnd;
+    const { lineStart, lineEnd } = getLineRange(text, start, end);
+    const block = text.substring(lineStart, lineEnd);
+    const lines = block.split("\n");
+    const nonEmpty = lines.filter((l) => l.trim().length > 0);
+    const shouldUncomment = nonEmpty.length > 0 && nonEmpty.every((l) => /^\s*--/.test(l));
+
+    let deltaFirst = 0;
+    let totalDelta = 0;
+    const updated = lines.map((line, idx) => {
+      let next = line;
+      if (shouldUncomment) {
+        next = line.replace(/^(\s*)-- ?/, "$1");
+      } else if (line.trim().length > 0 || lines.length === 1) {
+        next = "-- " + line;
+      }
+      const d = next.length - line.length;
+      if (idx === 0) deltaFirst = d;
+      totalDelta += d;
+      return next;
+    });
+
+    const newVal = text.substring(0, lineStart) + updated.join("\n") + text.substring(lineEnd);
+    const newStart = Math.max(lineStart, start + deltaFirst);
+    const newEnd = Math.max(lineStart, end + totalDelta);
+    applyEditorChange(newVal, newStart, newEnd);
+  }
+
+  function indentLines(dedent) {
+    const text = elEditor.value;
+    const start = elEditor.selectionStart;
+    const end = elEditor.selectionEnd;
+    const hasSelection = end > start;
+    const selHasNewline = hasSelection && text.substring(start, end).includes("\n");
+
+    if (!dedent && !selHasNewline) {
+      const newVal = text.substring(0, start) + INDENT + text.substring(end);
+      applyEditorChange(newVal, start + INDENT.length, start + INDENT.length);
+      return;
+    }
+
+    const { lineStart, lineEnd } = getLineRange(text, start, end);
+    const block = text.substring(lineStart, lineEnd);
+    const lines = block.split("\n");
+
+    let deltaFirst = 0;
+    let totalDelta = 0;
+    const updated = lines.map((line, idx) => {
+      let next = line;
+      if (dedent) {
+        if (line.startsWith(INDENT)) next = line.slice(INDENT.length);
+        else if (line.startsWith("\t")) next = line.slice(1);
+        else if (line.startsWith(" ")) next = line.slice(1);
+      } else {
+        next = INDENT + line;
+      }
+      const d = next.length - line.length;
+      if (idx === 0) deltaFirst = d;
+      totalDelta += d;
+      return next;
+    });
+
+    const newVal = text.substring(0, lineStart) + updated.join("\n") + text.substring(lineEnd);
+    const newStart = Math.max(lineStart, start + deltaFirst);
+    const newEnd = Math.max(lineStart, end + totalDelta);
+    applyEditorChange(newVal, newStart, newEnd);
+  }
+
+  function moveLines(direction) {
+    const text = elEditor.value;
+    const start = elEditor.selectionStart;
+    const end = elEditor.selectionEnd;
+    const { lineStart, lineEnd } = getLineRange(text, start, end);
+    const block = text.substring(lineStart, lineEnd);
+
+    if (direction === -1) {
+      if (lineStart === 0) return;
+      const prevStart = text.lastIndexOf("\n", lineStart - 2) + 1;
+      const prevLine = text.substring(prevStart, lineStart - 1);
+      const newVal = text.substring(0, prevStart) + block + "\n" + prevLine + text.substring(lineEnd);
+      const shift = -(prevLine.length + 1);
+      applyEditorChange(newVal, start + shift, end + shift);
+    } else {
+      if (lineEnd === text.length) return;
+      let nextEnd = text.indexOf("\n", lineEnd + 1);
+      if (nextEnd === -1) nextEnd = text.length;
+      const nextLine = text.substring(lineEnd + 1, nextEnd);
+      const newVal = text.substring(0, lineStart) + nextLine + "\n" + block + text.substring(nextEnd);
+      const shift = nextLine.length + 1;
+      applyEditorChange(newVal, start + shift, end + shift);
+    }
+  }
+
+  function duplicateLines(direction) {
+    const text = elEditor.value;
+    const start = elEditor.selectionStart;
+    const end = elEditor.selectionEnd;
+    const { lineStart, lineEnd } = getLineRange(text, start, end);
+    const block = text.substring(lineStart, lineEnd);
+    const newVal = text.substring(0, lineStart) + block + "\n" + block + text.substring(lineEnd);
+    if (direction === 1) {
+      const shift = block.length + 1;
+      applyEditorChange(newVal, start + shift, end + shift);
+    } else {
+      applyEditorChange(newVal, start, end);
+    }
+  }
+
+  function deleteLines() {
+    const text = elEditor.value;
+    const start = elEditor.selectionStart;
+    const end = elEditor.selectionEnd;
+    const { lineStart, lineEnd } = getLineRange(text, start, end);
+    let delStart = lineStart;
+    let delEnd = lineEnd;
+    if (delEnd < text.length && text[delEnd] === "\n") {
+      delEnd++;
+    } else if (delStart > 0 && text[delStart - 1] === "\n") {
+      delStart--;
+    }
+    const newVal = text.substring(0, delStart) + text.substring(delEnd);
+    const nextPos = Math.min(delStart, newVal.length);
+    applyEditorChange(newVal, nextPos, nextPos);
+  }
+
+  function selectCurrentLine() {
+    const text = elEditor.value;
+    const start = elEditor.selectionStart;
+    const end = elEditor.selectionEnd;
+    const { lineStart, lineEnd } = getLineRange(text, start, end);
+    const selectEnd = lineEnd < text.length ? lineEnd + 1 : lineEnd;
+    elEditor.selectionStart = lineStart;
+    elEditor.selectionEnd = selectEnd;
+    updateEditorChrome();
+  }
+
+  function selectWordOrNext() {
+    const text = elEditor.value;
+    const start = elEditor.selectionStart;
+    const end = elEditor.selectionEnd;
+    if (start === end) {
+      let s = start;
+      let e = end;
+      while (s > 0 && /[a-zA-Z0-9_]/.test(text[s - 1])) s--;
+      while (e < text.length && /[a-zA-Z0-9_]/.test(text[e])) e++;
+      if (e > s) {
+        elEditor.selectionStart = s;
+        elEditor.selectionEnd = e;
+        updateEditorChrome();
+      }
+      return;
+    }
+    const needle = text.substring(start, end);
+    let idx = text.indexOf(needle, end);
+    if (idx === -1) idx = text.indexOf(needle, 0);
+    if (idx !== -1) {
+      elEditor.selectionStart = idx;
+      elEditor.selectionEnd = idx + needle.length;
+      ensureCaretVisible();
+      updateEditorChrome();
+    }
+  }
+
+  function smartHome(shiftKey) {
+    const text = elEditor.value;
+    const isBackward = elEditor.selectionDirection === "backward";
+    const caret = isBackward ? elEditor.selectionStart : elEditor.selectionEnd;
+    const lineStart = text.lastIndexOf("\n", Math.max(0, caret - 1)) + 1;
+    let lineEnd = text.indexOf("\n", caret);
+    if (lineEnd === -1) lineEnd = text.length;
+    const line = text.substring(lineStart, lineEnd);
+    const firstNonWs = lineStart + (line.match(/^\s*/) || [""])[0].length;
+    const target = caret === firstNonWs ? lineStart : firstNonWs;
+
+    if (shiftKey) {
+      const anchor = isBackward ? elEditor.selectionEnd : elEditor.selectionStart;
+      elEditor.selectionStart = Math.min(anchor, target);
+      elEditor.selectionEnd = Math.max(anchor, target);
+      elEditor.selectionDirection = target < anchor ? "backward" : "forward";
+    } else {
+      elEditor.selectionStart = elEditor.selectionEnd = target;
+    }
+    updateEditorChrome();
+  }
+
+  function ensureCaretVisible() {
+    const lineIdx = elEditor.value.substring(0, elEditor.selectionStart).split("\n").length - 1;
+    const y = EDITOR_PAD_TOP + lineIdx * LINE_HEIGHT;
+    const viewTop = elEditor.scrollTop;
+    const viewBottom = viewTop + elEditor.clientHeight - LINE_HEIGHT;
+    if (y < viewTop) {
+      elEditor.scrollTop = Math.max(0, y - LINE_HEIGHT);
+    } else if (y > viewBottom) {
+      elEditor.scrollTop = y - elEditor.clientHeight + LINE_HEIGHT * 2;
+    }
+  }
+
+  function formatSqlInEditor() {
+    const raw = elEditor.value;
+    if (!raw.trim()) return;
+
+    const kwSet = new Set([
+      "SELECT", "DISTINCT", "FROM", "WHERE", "AND", "OR", "NOT", "IN", "BETWEEN", "LIKE",
+      "IS", "NULL", "AS", "JOIN", "INNER", "LEFT", "RIGHT", "FULL", "CROSS", "OUTER", "ON",
+      "GROUP", "BY", "HAVING", "ORDER", "ASC", "DESC", "LIMIT", "OFFSET", "CASE", "WHEN",
+      "THEN", "ELSE", "END", "WITH", "RECURSIVE", "UNION", "ALL", "INTERSECT", "EXCEPT",
+      "EXISTS", "COUNT", "SUM", "AVG", "MIN", "MAX", "ROUND", "COALESCE", "NULLIF", "IIF",
+      "CAST", "OVER", "PARTITION", "ROWS", "UNBOUNDED", "PRECEDING", "CURRENT", "ROW", "FOLLOWING"
+    ]);
+
+    // Preserve string literals and comments while uppercasing keywords
+    const tokens = [];
+    const re = /(--[^\n]*|\/\*[\s\S]*?\*\/|'(?:''|[^'])*'|"(?:""|[^"])*"|\b[a-zA-Z_][a-zA-Z0-9_]*\b|\s+|[^\s])/g;
+    let m;
+    while ((m = re.exec(raw)) !== null) {
+      const tok = m[0];
+      if (/^[a-zA-Z_]/.test(tok) && kwSet.has(tok.toUpperCase())) {
+        tokens.push(tok.toUpperCase());
+      } else {
+        tokens.push(tok);
+      }
+    }
+
+    let formatted = tokens.join("").replace(/[ \t]+\n/g, "\n").trim();
+    // Put major clauses on new lines if currently collapsed on one line
+    const clauseRe = /\s+(FROM|WHERE|INNER JOIN|LEFT JOIN|RIGHT JOIN|CROSS JOIN|FULL OUTER JOIN|JOIN|GROUP BY|HAVING|ORDER BY|LIMIT|UNION ALL|UNION|INTERSECT|EXCEPT)\b/g;
+    formatted = formatted.replace(clauseRe, "\n$1");
+    formatted = formatted.replace(/\n{3,}/g, "\n\n");
+
+    applyEditorChange(formatted, formatted.length, formatted.length);
+  }
+
+  // ==================== FIND & REPLACE ====================
+  let findMatches = [];
+  let findIndex = -1;
+  let findMatchCase = false;
+
+  function openFindBar(showReplace) {
+    closeGotoBar();
+    elFindBar.classList.remove("hidden");
+    elReplaceRow.classList.toggle("hidden", !showReplace);
+    const sel = elEditor.value.substring(elEditor.selectionStart, elEditor.selectionEnd);
+    if (sel && !sel.includes("\n")) {
+      elFindInput.value = sel;
+    }
+    elFindInput.focus();
+    elFindInput.select();
+    computeFindMatches(false);
+  }
+
+  function closeFindBar() {
+    elFindBar.classList.add("hidden");
+    elEditor.focus();
+  }
+
+  function computeFindMatches(jump) {
+    const query = elFindInput.value;
+    findMatches = [];
+    findIndex = -1;
+    if (!query) {
+      elFindCount.textContent = "0/0";
+      return;
+    }
+    const hay = findMatchCase ? elEditor.value : elEditor.value.toLowerCase();
+    const needle = findMatchCase ? query : query.toLowerCase();
+    let idx = 0;
+    while ((idx = hay.indexOf(needle, idx)) !== -1) {
+      findMatches.push({ start: idx, end: idx + needle.length });
+      idx += Math.max(1, needle.length);
+    }
+    if (findMatches.length === 0) {
+      elFindCount.textContent = "0/0";
+      return;
+    }
+    const after = elEditor.selectionStart;
+    findIndex = findMatches.findIndex((m) => m.start >= after);
+    if (findIndex === -1) findIndex = 0;
+    elFindCount.textContent = `${findIndex + 1}/${findMatches.length}`;
+    if (jump) selectFindMatch();
+  }
+
+  function selectFindMatch() {
+    if (findIndex < 0 || findIndex >= findMatches.length) return;
+    const match = findMatches[findIndex];
+    elEditor.selectionStart = match.start;
+    elEditor.selectionEnd = match.end;
+    ensureCaretVisible();
+    updateEditorChrome();
+    elFindCount.textContent = `${findIndex + 1}/${findMatches.length}`;
+  }
+
+  function stepFind(delta) {
+    if (findMatches.length === 0) {
+      computeFindMatches(true);
+      return;
+    }
+    findIndex = (findIndex + delta + findMatches.length) % findMatches.length;
+    selectFindMatch();
+  }
+
+  function replaceCurrentMatch() {
+    if (findMatches.length === 0) {
+      computeFindMatches(true);
+      return;
+    }
+    const match = findMatches[findIndex >= 0 ? findIndex : 0];
+    const rep = elReplaceInput.value;
+    const newVal = elEditor.value.substring(0, match.start) + rep + elEditor.value.substring(match.end);
+    applyEditorChange(newVal, match.start, match.start + rep.length);
+    computeFindMatches(true);
+  }
+
+  function replaceAllMatches() {
+    const query = elFindInput.value;
+    if (!query) return;
+    const rep = elReplaceInput.value;
+    const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const flags = findMatchCase ? "g" : "gi";
+    const newVal = elEditor.value.replace(new RegExp(escaped, flags), () => rep);
+    if (newVal !== elEditor.value) {
+      applyEditorChange(newVal, 0, 0);
+    }
+    computeFindMatches(false);
+  }
+
+  elFindInput.addEventListener("input", () => computeFindMatches(true));
+  elFindInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      stepFind(e.shiftKey ? -1 : 1);
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      closeFindBar();
+    }
+  });
+  elReplaceInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      replaceCurrentMatch();
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      closeFindBar();
+    }
+  });
+  document.getElementById("btn-find-prev").addEventListener("click", () => stepFind(-1));
+  document.getElementById("btn-find-next").addEventListener("click", () => stepFind(1));
+  document.getElementById("btn-find-close").addEventListener("click", closeFindBar);
+  document.getElementById("btn-replace-one").addEventListener("click", replaceCurrentMatch);
+  document.getElementById("btn-replace-all").addEventListener("click", replaceAllMatches);
+  elFindCase.addEventListener("click", () => {
+    findMatchCase = !findMatchCase;
+    elFindCase.classList.toggle("active", findMatchCase);
+    computeFindMatches(true);
+  });
+
+  // ==================== GO TO LINE ====================
+  function openGotoBar() {
+    closeFindBar();
+    elGotoBar.classList.remove("hidden");
+    elGotoInput.value = "";
+    elGotoInput.focus();
+  }
+
+  function closeGotoBar() {
+    elGotoBar.classList.add("hidden");
+  }
+
+  function performGotoLine() {
+    const lineNum = Number(elGotoInput.value);
+    if (!Number.isFinite(lineNum) || lineNum < 1) {
+      closeGotoBar();
+      elEditor.focus();
+      return;
+    }
+    const lines = elEditor.value.split("\n");
+    const targetIdx = Math.min(lines.length - 1, Math.floor(lineNum) - 1);
+    let pos = 0;
+    for (let i = 0; i < targetIdx; i++) {
+      pos += lines[i].length + 1;
+    }
+    elEditor.selectionStart = elEditor.selectionEnd = pos;
+    closeGotoBar();
+    elEditor.focus();
+    ensureCaretVisible();
+    updateEditorChrome();
+  }
+
+  elGotoInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      performGotoLine();
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      closeGotoBar();
+      elEditor.focus();
+    }
+  });
+  document.getElementById("btn-goto-go").addEventListener("click", performGotoLine);
+  document.getElementById("btn-goto-close").addEventListener("click", () => {
+    closeGotoBar();
+    elEditor.focus();
+  });
+
+  // ==================== SHORTCUTS MODAL ====================
+  function toggleShortcutsModal(show) {
+    elShortcutsModal.classList.toggle("hidden", !show);
+  }
+  document.getElementById("btn-shortcuts").addEventListener("click", () => toggleShortcutsModal(true));
+  document.getElementById("btn-shortcuts-close").addEventListener("click", () => toggleShortcutsModal(false));
+  elShortcutsModal.addEventListener("click", (e) => {
+    if (e.target === elShortcutsModal) toggleShortcutsModal(false);
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !elShortcutsModal.classList.contains("hidden")) {
+      toggleShortcutsModal(false);
+    }
+  });
+
+  // ==================== EDITOR EVENTS ====================
+  elEditor.addEventListener("input", () => {
+    scheduleHistorySnapshot();
+    saveDraft();
+    updateEditorChrome();
     updateAutocomplete(false);
   });
 
+  elEditor.addEventListener("scroll", () => {
+    elGutter.scrollTop = elEditor.scrollTop;
+    const beforeCaret = elEditor.value.substring(0, elEditor.selectionStart);
+    const activeLineIdx = beforeCaret.split("\n").length - 1;
+    elActiveLine.style.top = `${EDITOR_PAD_TOP + activeLineIdx * LINE_HEIGHT - elEditor.scrollTop}px`;
+  });
+
+  elEditor.addEventListener("keyup", updateEditorChrome);
+  elEditor.addEventListener("mouseup", updateEditorChrome);
+  elEditor.addEventListener("click", updateEditorChrome);
+
   elEditor.addEventListener("keydown", (e) => {
-    if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+    const mod = e.ctrlKey || e.metaKey;
+    const key = e.key.toLowerCase();
+
+    // Run / Check shortcuts
+    if (mod && e.key === "Enter") {
       e.preventDefault();
       hideAutocomplete();
-      runUserQuery(false);
+      runUserQuery(e.shiftKey);
       return;
     }
-    if ((e.ctrlKey || e.metaKey) && e.code === "Space") {
+
+    // Trigger autocomplete
+    if (mod && e.code === "Space") {
       e.preventDefault();
       updateAutocomplete(true);
       return;
     }
+
+    // Autocomplete popup navigation
     if (!elAcPopup.classList.contains("hidden")) {
       if (e.key === "ArrowDown") {
         e.preventDefault();
@@ -427,12 +1069,184 @@
         return;
       }
     }
+
+    // Undo / Redo
+    if (mod && key === "z" && !e.shiftKey && !e.altKey) {
+      e.preventDefault();
+      undoEditor();
+      return;
+    }
+    if (mod && ((key === "y" && !e.shiftKey && !e.altKey) || (key === "z" && e.shiftKey && !e.altKey))) {
+      e.preventDefault();
+      redoEditor();
+      return;
+    }
+
+    // Find / Replace / Go to Line
+    if (mod && key === "f" && !e.shiftKey && !e.altKey) {
+      e.preventDefault();
+      openFindBar(false);
+      return;
+    }
+    if (mod && key === "h" && !e.shiftKey && !e.altKey) {
+      e.preventDefault();
+      openFindBar(true);
+      return;
+    }
+    if (mod && key === "g" && !e.shiftKey && !e.altKey) {
+      e.preventDefault();
+      openGotoBar();
+      return;
+    }
+
+    // Format SQL (Shift+Alt+F)
+    if (e.shiftKey && e.altKey && key === "f") {
+      e.preventDefault();
+      formatSqlInEditor();
+      return;
+    }
+
+    // Toggle line comment (Ctrl+/)
+    if (mod && e.key === "/" && !e.altKey) {
+      e.preventDefault();
+      toggleLineComment();
+      return;
+    }
+
+    // Indent / Dedent
     if (e.key === "Tab") {
       e.preventDefault();
+      indentLines(e.shiftKey);
+      return;
+    }
+    if (mod && e.key === "]" && !e.altKey) {
+      e.preventDefault();
+      indentLines(false);
+      return;
+    }
+    if (mod && e.key === "[" && !e.altKey) {
+      e.preventDefault();
+      indentLines(true);
+      return;
+    }
+
+    // Move line up / down (Alt+Up / Alt+Down)
+    if (e.altKey && !mod && !e.shiftKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+      e.preventDefault();
+      moveLines(e.key === "ArrowUp" ? -1 : 1);
+      return;
+    }
+
+    // Duplicate line up / down (Shift+Alt+Up / Shift+Alt+Down)
+    if (e.altKey && e.shiftKey && !mod && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+      e.preventDefault();
+      duplicateLines(e.key === "ArrowUp" ? -1 : 1);
+      return;
+    }
+
+    // Delete line (Ctrl+Shift+K)
+    if (mod && e.shiftKey && key === "k") {
+      e.preventDefault();
+      deleteLines();
+      return;
+    }
+
+    // Select current line (Ctrl+L)
+    if (mod && key === "l" && !e.shiftKey && !e.altKey) {
+      e.preventDefault();
+      selectCurrentLine();
+      return;
+    }
+
+    // Select word / next occurrence (Ctrl+D)
+    if (mod && key === "d" && !e.shiftKey && !e.altKey) {
+      e.preventDefault();
+      selectWordOrNext();
+      return;
+    }
+
+    // Smart Home
+    if (e.key === "Home" && !mod && !e.altKey) {
+      e.preventDefault();
+      smartHome(e.shiftKey);
+      return;
+    }
+
+    // Auto-indent on Enter
+    if (e.key === "Enter" && !mod && !e.altKey) {
+      e.preventDefault();
+      const text = elEditor.value;
       const start = elEditor.selectionStart;
       const end = elEditor.selectionEnd;
-      elEditor.value = elEditor.value.substring(0, start) + "  " + elEditor.value.substring(end);
-      elEditor.selectionStart = elEditor.selectionEnd = start + 2;
+      const lineStart = text.lastIndexOf("\n", Math.max(0, start - 1)) + 1;
+      const curLineBefore = text.substring(lineStart, start);
+      const baseIndent = (curLineBefore.match(/^\s*/) || [""])[0];
+      const extraIndent = /\(\s*$/.test(curLineBefore) ? INDENT : "";
+      const nextChar = text[end];
+      if (extraIndent && nextChar === ")") {
+        const insert = "\n" + baseIndent + extraIndent + "\n" + baseIndent;
+        const caret = start + 1 + baseIndent.length + extraIndent.length;
+        applyEditorChange(text.substring(0, start) + insert + text.substring(end), caret, caret);
+      } else {
+        const insert = "\n" + baseIndent + extraIndent;
+        const caret = start + insert.length;
+        applyEditorChange(text.substring(0, start) + insert + text.substring(end), caret, caret);
+      }
+      ensureCaretVisible();
+      return;
+    }
+
+    // Auto-close pairs and skip closing char
+    if (!mod && !e.altKey) {
+      const start = elEditor.selectionStart;
+      const end = elEditor.selectionEnd;
+      const text = elEditor.value;
+
+      if (e.key === ")" && start === end && text[start] === ")") {
+        e.preventDefault();
+        elEditor.selectionStart = elEditor.selectionEnd = start + 1;
+        updateEditorChrome();
+        return;
+      }
+
+      if ((e.key === "'" || e.key === '"') && start === end && text[start] === e.key) {
+        e.preventDefault();
+        elEditor.selectionStart = elEditor.selectionEnd = start + 1;
+        updateEditorChrome();
+        return;
+      }
+
+      if (PAIRS[e.key]) {
+        e.preventDefault();
+        const close = PAIRS[e.key];
+        const sel = text.substring(start, end);
+        const newVal = text.substring(0, start) + e.key + sel + close + text.substring(end);
+        applyEditorChange(newVal, start + 1, start + 1 + sel.length);
+        return;
+      }
+
+      // Delete matching pair on Backspace
+      if (e.key === "Backspace" && start === end && start > 0) {
+        const prev = text[start - 1];
+        const next = text[start];
+        if (PAIRS[prev] && PAIRS[prev] === next) {
+          e.preventDefault();
+          const newVal = text.substring(0, start - 1) + text.substring(start + 1);
+          applyEditorChange(newVal, start - 1, start - 1);
+          return;
+        }
+      }
+    }
+
+    // Escape closes inline bars
+    if (e.key === "Escape") {
+      if (!elFindBar.classList.contains("hidden")) {
+        e.preventDefault();
+        closeFindBar();
+      } else if (!elGotoBar.classList.contains("hidden")) {
+        e.preventDefault();
+        closeGotoBar();
+      }
     }
   });
 
@@ -605,14 +1419,9 @@
     const chosen = acItems[acIndex].label;
     const pos = elEditor.selectionStart;
     const val = elEditor.value;
-    elEditor.value = val.substring(0, acReplaceStart) + chosen + val.substring(pos);
     const newPos = acReplaceStart + chosen.length;
-    elEditor.selectionStart = elEditor.selectionEnd = newPos;
+    applyEditorChange(val.substring(0, acReplaceStart) + chosen + val.substring(pos), newPos, newPos);
     hideAutocomplete();
-    if (currentQuestion) {
-      drafts[currentQuestion.id] = elEditor.value;
-      localStorage.setItem(STORAGE_DRAFTS, JSON.stringify(drafts));
-    }
   }
 
   function hideAutocomplete() {
