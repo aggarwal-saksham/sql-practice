@@ -4,6 +4,9 @@
   const STORAGE_SOLVED = "sql_practice_solved_v1";
   const STORAGE_DRAFTS = "sql_practice_drafts_v1";
   const STORAGE_THEME = "sql_practice_theme_v1";
+  const STORAGE_SPLIT_X = "sql_practice_split_x_v1";
+  const STORAGE_SPLIT_Y = "sql_practice_split_y_v1";
+  const STORAGE_SCHEMA_VIEW = "sql_practice_schema_view_v1";
 
   let SQL = null;
   const dbCache = {};
@@ -37,9 +40,25 @@
   const elDsName = document.getElementById("ds-name");
   const elDsDesc = document.getElementById("ds-desc");
   const elSchemaTables = document.getElementById("schema-tables");
+  const elSchemaErdWrap = document.getElementById("schema-erd-wrap");
+  const elBtnViewErd = document.getElementById("btn-view-erd");
+  const elBtnViewCards = document.getElementById("btn-view-cards");
+  const elErdViewport = document.getElementById("erd-viewport");
+  const elErdStage = document.getElementById("erd-stage");
+  const elErdSvg = document.getElementById("erd-svg");
+  const elErdNodes = document.getElementById("erd-nodes");
+  const elErdZoomLabel = document.getElementById("erd-zoom-label");
+  const elErdRelInfo = document.getElementById("erd-rel-info");
   const elPreviewWrap = document.getElementById("preview-wrap");
   const elPreviewTitle = document.getElementById("preview-title");
   const elPreviewTable = document.getElementById("preview-table-wrap");
+
+  const elWorkspace = document.querySelector(".workspace");
+  const elLeftPane = document.querySelector(".left-pane");
+  const elRightPane = document.querySelector(".right-pane");
+  const elEditorContainer = document.getElementById("editor-container");
+  const elResizerV = document.getElementById("resizer-vertical");
+  const elResizerH = document.getElementById("resizer-horizontal");
 
   const elSolutionsList = document.getElementById("solutions-list");
   const elSolutionExp = document.getElementById("solution-explanation");
@@ -198,6 +217,9 @@
     document.querySelectorAll(".tab-content").forEach((c) => {
       c.classList.toggle("active", c.id === `tab-${tabName}`);
     });
+    if (tabName === "schema" && currentQuestion && schemaViewMode === "erd") {
+      requestAnimationFrame(() => drawErdRelations());
+    }
   }
 
   function loadQuestion(qId) {
@@ -244,7 +266,7 @@
       .join("");
     elSolutionExp.innerHTML = renderInlineMd(q.explanation);
 
-    // Schema tab
+    // Schema tab (Cards + interactive ERD)
     const ds = window.DATASETS[q.domain];
     elDsName.textContent = ds.name;
     elDsDesc.textContent = ds.description;
@@ -261,6 +283,8 @@
       </div>`
       )
       .join("");
+    renderErd(q.domain);
+    applySchemaView(schemaViewMode);
 
     // Expected Output Preview
     try {
@@ -403,16 +427,520 @@
     }
   });
 
-  elSchemaTables.addEventListener("click", (e) => {
-    const btn = e.target.closest(".btn-preview-tbl");
-    if (!btn || !currentQuestion) return;
-    const tbl = btn.dataset.table;
+  function showTablePreview(tbl) {
+    if (!currentQuestion || !SQL) return;
     const db = getDb(currentQuestion.domain);
     const res = db.exec(`SELECT * FROM ${tbl} LIMIT 10;`);
     elPreviewTitle.textContent = `Preview: ${tbl} (first 10 rows)`;
     elPreviewTable.innerHTML = renderTable(res);
     elPreviewWrap.classList.remove("hidden");
+  }
+
+  elSchemaTables.addEventListener("click", (e) => {
+    const btn = e.target.closest(".btn-preview-tbl");
+    if (!btn || !currentQuestion) return;
+    showTablePreview(btn.dataset.table);
   });
+
+  // ==================== RESIZABLE PANES ====================
+  function clampLeftWidth(px) {
+    const total = elWorkspace.getBoundingClientRect().width;
+    const minLeft = 260;
+    const minRight = 300;
+    const resizerW = 5;
+    return Math.max(minLeft, Math.min(total - minRight - resizerW, px));
+  }
+
+  function clampEditorHeight(px) {
+    const total = elRightPane.getBoundingClientRect().height;
+    const editorBarH = 40;
+    const resizerH = 5;
+    const minEditor = 150;
+    const minResults = 100;
+    return Math.max(minEditor, Math.min(total - editorBarH - resizerH - minResults, px));
+  }
+
+  function applySavedSplits() {
+    const savedX = parseFloat(localStorage.getItem(STORAGE_SPLIT_X));
+    if (Number.isFinite(savedX) && savedX >= 15 && savedX <= 80) {
+      elLeftPane.style.width = `${savedX}%`;
+    } else {
+      elLeftPane.style.width = "44%";
+    }
+    const savedY = parseFloat(localStorage.getItem(STORAGE_SPLIT_Y));
+    if (Number.isFinite(savedY) && savedY >= 15 && savedY <= 82) {
+      elEditorContainer.style.height = `${savedY}%`;
+    } else {
+      elEditorContainer.style.height = "46%";
+    }
+  }
+
+  applySavedSplits();
+
+  if (elResizerV) {
+    elResizerV.addEventListener("mousedown", (e) => {
+      e.preventDefault();
+      elResizerV.classList.add("dragging");
+      document.body.classList.add("resizing-v");
+
+      const onMove = (ev) => {
+        const wsRect = elWorkspace.getBoundingClientRect();
+        const widthPx = clampLeftWidth(ev.clientX - wsRect.left);
+        const pct = (widthPx / wsRect.width) * 100;
+        elLeftPane.style.width = `${pct.toFixed(2)}%`;
+        updateEditorChrome();
+      };
+      const onUp = () => {
+        elResizerV.classList.remove("dragging");
+        document.body.classList.remove("resizing-v");
+        window.removeEventListener("mousemove", onMove);
+        window.removeEventListener("mouseup", onUp);
+        const pct = parseFloat(elLeftPane.style.width);
+        if (Number.isFinite(pct)) localStorage.setItem(STORAGE_SPLIT_X, pct.toFixed(2));
+        if (schemaViewMode === "erd") drawErdRelations();
+      };
+      window.addEventListener("mousemove", onMove);
+      window.addEventListener("mouseup", onUp);
+    });
+
+    elResizerV.addEventListener("dblclick", () => {
+      elLeftPane.style.width = "44%";
+      localStorage.setItem(STORAGE_SPLIT_X, "44");
+      updateEditorChrome();
+      if (schemaViewMode === "erd") drawErdRelations();
+    });
+  }
+
+  if (elResizerH) {
+    elResizerH.addEventListener("mousedown", (e) => {
+      e.preventDefault();
+      elResizerH.classList.add("dragging");
+      document.body.classList.add("resizing-h");
+
+      const onMove = (ev) => {
+        const rpRect = elRightPane.getBoundingClientRect();
+        const heightPx = clampEditorHeight(ev.clientY - rpRect.top - 40);
+        const pct = (heightPx / rpRect.height) * 100;
+        elEditorContainer.style.height = `${pct.toFixed(2)}%`;
+        updateEditorChrome();
+      };
+      const onUp = () => {
+        elResizerH.classList.remove("dragging");
+        document.body.classList.remove("resizing-h");
+        window.removeEventListener("mousemove", onMove);
+        window.removeEventListener("mouseup", onUp);
+        const pct = parseFloat(elEditorContainer.style.height);
+        if (Number.isFinite(pct)) localStorage.setItem(STORAGE_SPLIT_Y, pct.toFixed(2));
+      };
+      window.addEventListener("mousemove", onMove);
+      window.addEventListener("mouseup", onUp);
+    });
+
+    elResizerH.addEventListener("dblclick", () => {
+      elEditorContainer.style.height = "46%";
+      localStorage.setItem(STORAGE_SPLIT_Y, "46");
+      updateEditorChrome();
+    });
+  }
+
+  window.addEventListener("resize", () => {
+    updateEditorChrome();
+    if (schemaViewMode === "erd") drawErdRelations();
+  });
+
+  // ==================== INTERACTIVE ERD DIAGRAM ====================
+  const ERD_RELATIONS = {
+    lending: [
+      { from: "customers", fromCol: "customer_id", to: "loan_applications", toCol: "customer_id", fromCard: "1", toCard: "N" },
+      { from: "customers", fromCol: "customer_id", to: "loans", toCol: "customer_id", fromCard: "1", toCard: "N" },
+      { from: "loan_applications", fromCol: "app_id", to: "loans", toCol: "app_id", fromCard: "1", toCard: "1" },
+      { from: "loans", fromCol: "loan_id", to: "repayments", toCol: "loan_id", fromCard: "1", toCard: "N" }
+    ],
+    upi_payments: [
+      { from: "upi_users", fromCol: "user_id", to: "upi_transactions", toCol: "sender_id", fromCard: "1", toCard: "N" },
+      { from: "upi_users", fromCol: "user_id", to: "upi_transactions", toCol: "receiver_user_id", fromCard: "1", toCard: "N" },
+      { from: "merchants", fromCol: "merchant_id", to: "upi_transactions", toCol: "merchant_id", fromCard: "1", toCard: "N" }
+    ],
+    mutual_funds: [
+      { from: "mf_funds", fromCol: "fund_id", to: "mf_folios", toCol: "fund_id", fromCard: "1", toCard: "N" },
+      { from: "mf_folios", fromCol: "folio_id", to: "mf_transactions", toCol: "folio_id", fromCard: "1", toCard: "N" },
+      { from: "mf_folios", fromCol: "folio_id", to: "sip_mandates", toCol: "folio_id", fromCard: "1", toCard: "N" }
+    ],
+    insurance: [
+      { from: "policies", fromCol: "policy_id", to: "claims", toCol: "policy_id", fromCard: "1", toCard: "N" }
+    ],
+    growth_funnel: [
+      { from: "app_users", fromCol: "user_id", to: "app_events", toCol: "user_id", fromCard: "1", toCard: "N" },
+      { from: "app_users", fromCol: "user_id", to: "referrals", toCol: "referrer_id", fromCard: "1", toCard: "N" },
+      { from: "app_users", fromCol: "user_id", to: "referrals", toCol: "referee_id", fromCard: "1", toCard: "N" }
+    ],
+    support_ops: [
+      { from: "agents", fromCol: "agent_id", to: "support_tickets", toCol: "agent_id", fromCard: "1", toCard: "N" },
+      { from: "agents", fromCol: "agent_id", to: "collection_calls", toCol: "agent_id", fromCard: "1", toCard: "N" }
+    ]
+  };
+
+  const ERD_DEFAULT_POSITIONS = {
+    lending: {
+      customers: { x: 20, y: 20 },
+      loan_applications: { x: 260, y: 16 },
+      loans: { x: 260, y: 225 },
+      repayments: { x: 500, y: 225 }
+    },
+    upi_payments: {
+      upi_users: { x: 24, y: 24 },
+      merchants: { x: 24, y: 210 },
+      upi_transactions: { x: 290, y: 40 }
+    },
+    mutual_funds: {
+      mf_funds: { x: 20, y: 24 },
+      mf_folios: { x: 260, y: 24 },
+      mf_transactions: { x: 500, y: 16 },
+      sip_mandates: { x: 500, y: 220 }
+    },
+    insurance: {
+      policies: { x: 40, y: 36 },
+      claims: { x: 310, y: 36 }
+    },
+    growth_funnel: {
+      app_users: { x: 24, y: 40 },
+      app_events: { x: 290, y: 20 },
+      referrals: { x: 290, y: 168 }
+    },
+    support_ops: {
+      agents: { x: 24, y: 50 },
+      support_tickets: { x: 290, y: 16 },
+      collection_calls: { x: 290, y: 230 }
+    }
+  };
+
+  let schemaViewMode = localStorage.getItem(STORAGE_SCHEMA_VIEW) === "cards" ? "cards" : "erd";
+  let erdZoom = 1;
+  let erdCurrentDomain = null;
+  const erdPositions = {};
+  let erdHoverState = null;
+
+  function applySchemaView(mode) {
+    schemaViewMode = mode === "cards" ? "cards" : "erd";
+    localStorage.setItem(STORAGE_SCHEMA_VIEW, schemaViewMode);
+    if (elBtnViewErd) elBtnViewErd.classList.toggle("active", schemaViewMode === "erd");
+    if (elBtnViewCards) elBtnViewCards.classList.toggle("active", schemaViewMode === "cards");
+    if (elSchemaErdWrap) elSchemaErdWrap.classList.toggle("hidden", schemaViewMode !== "erd");
+    elSchemaTables.classList.toggle("hidden", schemaViewMode !== "cards");
+    if (schemaViewMode === "erd") {
+      requestAnimationFrame(() => drawErdRelations());
+    }
+  }
+
+  if (elBtnViewErd) elBtnViewErd.addEventListener("click", () => applySchemaView("erd"));
+  if (elBtnViewCards) elBtnViewCards.addEventListener("click", () => applySchemaView("cards"));
+
+  function setErdZoom(nextZoom) {
+    erdZoom = Math.max(0.5, Math.min(1.6, Math.round(nextZoom * 100) / 100));
+    elErdStage.style.transform = `scale(${erdZoom})`;
+    elErdZoomLabel.textContent = `${Math.round(erdZoom * 100)}%`;
+    drawErdRelations();
+  }
+
+  document.getElementById("btn-erd-zoom-in").addEventListener("click", () => setErdZoom(erdZoom + 0.1));
+  document.getElementById("btn-erd-zoom-out").addEventListener("click", () => setErdZoom(erdZoom - 0.1));
+  document.getElementById("btn-erd-reset").addEventListener("click", () => {
+    if (erdCurrentDomain) {
+      delete erdPositions[erdCurrentDomain];
+      setErdZoom(1);
+      renderErd(erdCurrentDomain);
+      elErdViewport.scrollLeft = 0;
+      elErdViewport.scrollTop = 0;
+    }
+  });
+
+  function getErdTablePos(domainId, tableName, idx) {
+    if (!erdPositions[domainId]) erdPositions[domainId] = {};
+    if (!erdPositions[domainId][tableName]) {
+      const def = (ERD_DEFAULT_POSITIONS[domainId] && ERD_DEFAULT_POSITIONS[domainId][tableName]) || {
+        x: 24 + (idx % 2) * 240,
+        y: 24 + Math.floor(idx / 2) * 200
+      };
+      erdPositions[domainId][tableName] = { x: def.x, y: def.y };
+    }
+    return erdPositions[domainId][tableName];
+  }
+
+  function parseColumnDef(colDef) {
+    const parts = colDef.trim().split(/\s+/);
+    const name = parts[0];
+    const type = parts[1] || "";
+    const isPk = parts.includes("PK");
+    const isFk = parts.includes("FK");
+    return { name, type, isPk, isFk };
+  }
+
+  function getTableRowCount(domainId, tableName) {
+    if (!SQL) return null;
+    try {
+      const db = getDb(domainId);
+      const res = db.exec(`SELECT COUNT(*) FROM ${tableName};`);
+      return res && res[0] && res[0].values[0] ? res[0].values[0][0] : 0;
+    } catch {
+      return null;
+    }
+  }
+
+  function renderErd(domainId) {
+    const ds = window.DATASETS[domainId];
+    if (!ds || !elErdNodes) return;
+    erdCurrentDomain = domainId;
+    erdHoverState = null;
+    elErdRelInfo.textContent = "";
+
+    elErdNodes.innerHTML = ds.tables
+      .map((tbl, idx) => {
+        const pos = getErdTablePos(domainId, tbl.name, idx);
+        const count = getTableRowCount(domainId, tbl.name);
+        const countBadge = count !== null ? `<span class="erd-table-count">${count}r</span>` : "";
+        const colsHtml = tbl.columns
+          .map((c) => {
+            const info = parseColumnDef(c);
+            const badges =
+              (info.isPk ? '<span class="erd-key-badge pk">PK</span>' : "") +
+              (info.isFk ? '<span class="erd-key-badge fk">FK</span>' : "");
+            return `
+              <div class="erd-col" data-table="${escapeHtml(tbl.name)}" data-col="${escapeHtml(info.name)}" title="Double-click to insert into editor">
+                <span class="erd-col-left">
+                  ${badges}
+                  <span class="erd-col-name">${escapeHtml(info.name)}</span>
+                </span>
+                <span class="erd-col-type">${escapeHtml(info.type)}</span>
+              </div>`;
+          })
+          .join("");
+        return `
+          <div class="erd-table" data-table="${escapeHtml(tbl.name)}" style="left:${pos.x}px;top:${pos.y}px;">
+            <div class="erd-table-head" title="Drag to move &bull; Click to preview rows">
+              <span class="erd-table-name">${escapeHtml(tbl.name)}</span>
+              ${countBadge}
+            </div>
+            <div class="erd-table-body">${colsHtml}</div>
+          </div>`;
+      })
+      .join("");
+
+    // Bind drag + preview click on table headers
+    elErdNodes.querySelectorAll(".erd-table-head").forEach((head) => {
+      head.addEventListener("mousedown", (e) => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        const card = head.closest(".erd-table");
+        const tblName = card.dataset.table;
+        const startX = e.clientX;
+        const startY = e.clientY;
+        const origLeft = parseFloat(card.style.left) || 0;
+        const origTop = parseFloat(card.style.top) || 0;
+        let moved = false;
+
+        card.classList.add("dragging");
+
+        const onMove = (ev) => {
+          const dx = (ev.clientX - startX) / erdZoom;
+          const dy = (ev.clientY - startY) / erdZoom;
+          if (Math.abs(dx) > 3 || Math.abs(dy) > 3) moved = true;
+          const nx = Math.max(8, origLeft + dx);
+          const ny = Math.max(8, origTop + dy);
+          card.style.left = `${nx}px`;
+          card.style.top = `${ny}px`;
+          if (!erdPositions[domainId]) erdPositions[domainId] = {};
+          erdPositions[domainId][tblName] = { x: nx, y: ny };
+          drawErdRelations();
+        };
+
+        const onUp = () => {
+          card.classList.remove("dragging");
+          window.removeEventListener("mousemove", onMove);
+          window.removeEventListener("mouseup", onUp);
+          if (!moved) {
+            showTablePreview(tblName);
+          }
+        };
+
+        window.addEventListener("mousemove", onMove);
+        window.addEventListener("mouseup", onUp);
+      });
+    });
+
+    // Hover highlight for tables & columns, double-click column to insert into editor
+    elErdNodes.querySelectorAll(".erd-table").forEach((card) => {
+      const tblName = card.dataset.table;
+      card.addEventListener("mouseenter", () => {
+        if (erdHoverState && erdHoverState.col) return;
+        erdHoverState = { table: tblName, col: null };
+        drawErdRelations();
+      });
+      card.addEventListener("mouseleave", () => {
+        erdHoverState = null;
+        drawErdRelations();
+      });
+    });
+
+    elErdNodes.querySelectorAll(".erd-col").forEach((colEl) => {
+      const tblName = colEl.dataset.table;
+      const colName = colEl.dataset.col;
+      colEl.addEventListener("mouseenter", (e) => {
+        e.stopPropagation();
+        erdHoverState = { table: tblName, col: colName };
+        drawErdRelations();
+      });
+      colEl.addEventListener("mouseleave", () => {
+        erdHoverState = { table: tblName, col: null };
+        drawErdRelations();
+      });
+      colEl.addEventListener("dblclick", (e) => {
+        e.stopPropagation();
+        const start = elEditor.selectionStart;
+        const end = elEditor.selectionEnd;
+        const text = elEditor.value;
+        const newVal = text.substring(0, start) + colName + text.substring(end);
+        applyEditorChange(newVal, start + colName.length, start + colName.length);
+        elEditor.focus();
+      });
+    });
+
+    elErdStage.style.transform = `scale(${erdZoom})`;
+    elErdZoomLabel.textContent = `${Math.round(erdZoom * 100)}%`;
+    requestAnimationFrame(() => drawErdRelations());
+  }
+
+  function updateErdStageSize() {
+    let maxW = 680;
+    let maxH = 360;
+    elErdNodes.querySelectorAll(".erd-table").forEach((card) => {
+      const r = (parseFloat(card.style.left) || 0) + card.offsetWidth + 32;
+      const b = (parseFloat(card.style.top) || 0) + card.offsetHeight + 32;
+      if (r > maxW) maxW = r;
+      if (b > maxH) maxH = b;
+    });
+    elErdStage.style.width = `${maxW}px`;
+    elErdStage.style.height = `${maxH}px`;
+    elErdSvg.setAttribute("viewBox", `0 0 ${maxW} ${maxH}`);
+    elErdSvg.setAttribute("width", maxW);
+    elErdSvg.setAttribute("height", maxH);
+  }
+
+  function getErdColAnchor(tableName, colName, side) {
+    const card = elErdNodes.querySelector(`.erd-table[data-table="${tableName}"]`);
+    if (!card) return null;
+    const left = parseFloat(card.style.left) || 0;
+    const top = parseFloat(card.style.top) || 0;
+    const width = card.offsetWidth || 196;
+    const colEl = card.querySelector(`.erd-col[data-col="${colName}"]`);
+    const y = colEl ? top + colEl.offsetTop + colEl.offsetHeight / 2 : top + 28;
+    const x = side === "right" ? left + width : left;
+    return { x, y, left, right: left + width, centerX: left + width / 2 };
+  }
+
+  function drawErdRelations() {
+    if (!erdCurrentDomain || !elErdSvg) return;
+    updateErdStageSize();
+    const rels = ERD_RELATIONS[erdCurrentDomain] || [];
+
+    // Clear active states on nodes/cols
+    elErdNodes.querySelectorAll(".erd-table.active").forEach((el) => el.classList.remove("active"));
+    elErdNodes.querySelectorAll(".erd-col.active").forEach((el) => el.classList.remove("active"));
+
+    const activeTables = new Set();
+    const activeCols = new Set();
+    let matchedLabels = [];
+
+    const pathsHtml = rels
+      .map((rel) => {
+        const fromCard = elErdNodes.querySelector(`.erd-table[data-table="${rel.from}"]`);
+        const toCard = elErdNodes.querySelector(`.erd-table[data-table="${rel.to}"]`);
+        if (!fromCard || !toCard) return "";
+
+        const fLeft = parseFloat(fromCard.style.left) || 0;
+        const fW = fromCard.offsetWidth || 196;
+        const tLeft = parseFloat(toCard.style.left) || 0;
+        const tW = toCard.offsetWidth || 196;
+
+        let fromSide = "right";
+        let toSide = "left";
+        if (fLeft + fW / 2 > tLeft + tW / 2) {
+          fromSide = "left";
+          toSide = "right";
+        }
+        // If vertically stacked with horizontal overlap, route from same side with outward curve
+        const overlap = fLeft < tLeft + tW + 16 && tLeft < fLeft + fW + 16;
+        let p1, p2, d, c1Pos, c2Pos;
+        if (overlap) {
+          fromSide = "right";
+          toSide = "right";
+          p1 = getErdColAnchor(rel.from, rel.fromCol, fromSide);
+          p2 = getErdColAnchor(rel.to, rel.toCol, toSide);
+          if (!p1 || !p2) return "";
+          const bow = Math.max(p1.x, p2.x) + 46;
+          d = `M ${p1.x} ${p1.y} C ${bow} ${p1.y}, ${bow} ${p2.y}, ${p2.x} ${p2.y}`;
+          c1Pos = { x: p1.x + 12, y: p1.y };
+          c2Pos = { x: p2.x + 12, y: p2.y };
+        } else {
+          p1 = getErdColAnchor(rel.from, rel.fromCol, fromSide);
+          p2 = getErdColAnchor(rel.to, rel.toCol, toSide);
+          if (!p1 || !p2) return "";
+          const dx = Math.max(42, Math.abs(p2.x - p1.x) * 0.45);
+          const cp1x = fromSide === "right" ? p1.x + dx : p1.x - dx;
+          const cp2x = toSide === "right" ? p2.x + dx : p2.x - dx;
+          d = `M ${p1.x} ${p1.y} C ${cp1x} ${p1.y}, ${cp2x} ${p2.y}, ${p2.x} ${p2.y}`;
+          c1Pos = { x: p1.x + (fromSide === "right" ? 11 : -11), y: p1.y };
+          c2Pos = { x: p2.x + (toSide === "right" ? 11 : -11), y: p2.y };
+        }
+
+        let isHighlighted = false;
+        if (erdHoverState) {
+          if (erdHoverState.col) {
+            isHighlighted =
+              (rel.from === erdHoverState.table && rel.fromCol === erdHoverState.col) ||
+              (rel.to === erdHoverState.table && rel.toCol === erdHoverState.col);
+          } else {
+            isHighlighted = rel.from === erdHoverState.table || rel.to === erdHoverState.table;
+          }
+        }
+
+        if (isHighlighted) {
+          activeTables.add(rel.from);
+          activeTables.add(rel.to);
+          activeCols.add(`${rel.from}.${rel.fromCol}`);
+          activeCols.add(`${rel.to}.${rel.toCol}`);
+          matchedLabels.push(`${rel.from}.${rel.fromCol} (${rel.fromCard}:${rel.toCard}) ${rel.to}.${rel.toCol}`);
+        }
+
+        const cls = erdHoverState ? (isHighlighted ? "active" : "dimmed") : "";
+        return `
+          <g>
+            <path class="erd-rel-path ${cls}" d="${d}" />
+            <circle class="erd-rel-card-bg ${cls}" cx="${c1Pos.x}" cy="${c1Pos.y}" r="8" />
+            <text class="erd-rel-card-text ${cls}" x="${c1Pos.x}" y="${c1Pos.y}">${rel.fromCard}</text>
+            <circle class="erd-rel-card-bg ${cls}" cx="${c2Pos.x}" cy="${c2Pos.y}" r="8" />
+            <text class="erd-rel-card-text ${cls}" x="${c2Pos.x}" y="${c2Pos.y}">${rel.toCard}</text>
+          </g>`;
+      })
+      .join("");
+
+    elErdSvg.innerHTML = pathsHtml;
+
+    if (erdHoverState) {
+      activeTables.add(erdHoverState.table);
+      activeTables.forEach((t) => {
+        const el = elErdNodes.querySelector(`.erd-table[data-table="${t}"]`);
+        if (el) el.classList.add("active");
+      });
+      activeCols.forEach((tc) => {
+        const [t, c] = tc.split(".");
+        const el = elErdNodes.querySelector(`.erd-col[data-table="${t}"][data-col="${c}"]`);
+        if (el) el.classList.add("active");
+      });
+      elErdRelInfo.textContent = matchedLabels.length > 0 ? matchedLabels[0] + (matchedLabels.length > 1 ? ` (+${matchedLabels.length - 1})` : "") : "";
+    } else {
+      elErdRelInfo.textContent = `${rels.length} relation${rels.length === 1 ? "" : "s"}`;
+    }
+  }
 
   document.getElementById("btn-close-preview").addEventListener("click", () => {
     elPreviewWrap.classList.add("hidden");

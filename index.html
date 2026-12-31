@@ -68,10 +68,40 @@
 
       <div id="tab-schema" class="tab-content">
         <div class="schema-header">
-          <strong id="ds-name"></strong>
+          <div class="schema-header-top">
+            <strong id="ds-name"></strong>
+            <div class="view-toggle" role="tablist" aria-label="Schema view mode">
+              <button id="btn-view-erd" type="button" class="btn-small view-toggle-btn active" data-view="erd">ERD Diagram</button>
+              <button id="btn-view-cards" type="button" class="btn-small view-toggle-btn" data-view="cards">Cards</button>
+            </div>
+          </div>
           <p id="ds-desc" class="muted"></p>
         </div>
-        <div id="schema-tables"></div>
+
+        <div id="schema-erd-wrap" class="erd-wrap">
+          <div class="erd-toolbar">
+            <span class="erd-tip muted">Drag tables to arrange &bull; Hover to trace keys &bull; Click header to preview</span>
+            <div class="erd-controls">
+              <button id="btn-erd-zoom-out" type="button" class="btn-icon" title="Zoom Out">&minus;</button>
+              <span id="erd-zoom-label" class="erd-zoom-label">100%</span>
+              <button id="btn-erd-zoom-in" type="button" class="btn-icon" title="Zoom In">+</button>
+              <button id="btn-erd-reset" type="button" class="btn-small" title="Reset Layout & Zoom">Reset</button>
+            </div>
+          </div>
+          <div id="erd-viewport" class="erd-viewport">
+            <div id="erd-stage" class="erd-stage">
+              <svg id="erd-svg" class="erd-svg" xmlns="http://www.w3.org/2000/svg"></svg>
+              <div id="erd-nodes" class="erd-nodes"></div>
+            </div>
+          </div>
+          <div id="erd-legend" class="erd-legend muted">
+            <span><span class="erd-key-dot pk"></span>PK</span>
+            <span><span class="erd-key-dot fk"></span>FK</span>
+            <span id="erd-rel-info" class="erd-rel-info"></span>
+          </div>
+        </div>
+
+        <div id="schema-tables" class="hidden"></div>
         <div id="preview-wrap" class="preview-wrap hidden">
           <div class="section-header">
             <span id="preview-title">Table Preview</span>
@@ -92,6 +122,8 @@
         </div>
       </div>
     </section>
+
+    <div id="resizer-vertical" class="resizer resizer-v" role="separator" aria-orientation="vertical" aria-label="Resize left and right panes" title="Drag to resize (double-click to reset)"></div>
 
     <section class="right-pane">
       <div class="editor-bar">
@@ -150,6 +182,8 @@
       </div>
 
       <div id="autocomplete-popup" class="ac-popup hidden" role="listbox"></div>
+
+      <div id="resizer-horizontal" class="resizer resizer-h" role="separator" aria-orientation="horizontal" aria-label="Resize editor and results panes" title="Drag to resize (double-click to reset)"></div>
 
       <div id="shortcuts-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Editor Keyboard Shortcuts">
         <div class="modal-card">
